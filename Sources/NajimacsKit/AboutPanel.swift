@@ -4,8 +4,8 @@ import AppKit
 enum ProjectLinks {
     /// GitHub のリポジトリ。
     static let repository = URL(string: "https://github.com/tarosan9/Najimacs")
-    /// note の紹介記事（チップで応援できる）。公開したら入れる。nil の間は、リンクを出さない。
-    static let article: URL? = nil
+    /// note の紹介記事（チップで応援できる）。
+    static let article = URL(string: "https://note.com/tarosan9_note/n/nd9158fa3ea14")
 }
 
 enum AboutPanel {
