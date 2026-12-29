@@ -270,7 +270,7 @@ Apple Intelligenceを使えるMac（macOS 15.1以降。日本語は15.4以降）
 - 頼み方: 「この段落を校正して」「選択したところを短くして」「3段落目の後に、調べた結果を出典つきで追記して」のように、ふつうに頼みます。Claude Code はエディタに、ファイルの場所、カーソルの位置、選択範囲を問い合わせ、エディタにある今の本文を読みます。
 - 書き換え: Claude Code の書き換えはエディタの本文にすぐ反映され、`C-/` で取り消せます。書き換えるたびに Claude Code が確認します（「今後は確認しない」を選ぶこともできます）。保存は自分でします（頼めば Claude Code が保存します）。
 - 新規文書（まだ保存していない文書）でも使えます。
-- ターミナルはふつうのシェル（ログインシェル）です。Claude Code を終えるとプロンプトに戻ります。zsh 以外のシェルでは、`claude` が文書と連携しないことがあります。そのときは `"$NAJIMACS_BIN/claude"` と打ってください。スキル（`/imoduru` など）やスラッシュコマンド（`/model` `/resume` など）も、ふだんのターミナルと同じように使えます。
+- ターミナルはふつうのシェル（ログインシェル）です。Claude Code を終えるとプロンプトに戻ります。zsh 以外のシェルでは、`claude` が文書と連携しないことがあります。そのときは `"$NAJIMACS_BIN/claude"` と打ってください。スキルやスラッシュコマンド（`/model` `/resume` など）も、ふだんのターミナルと同じように使えます。
 - ターミナルは、開いているファイルのフォルダで始まります（新規文書では、[開く・保存を始めるフォルダ](#開く保存を始めるフォルダ)）。
 - ターミナルの中で `exit` するとターミナルは終わります。`⌥⌘K` で開き直すと、新しいターミナルが起動します。ウインドウを閉じると、そのウインドウのターミナルも終わります。
 - Claude Code がほかの方法（`Edit` ツールなど）でファイルを書き換えたときも、ターミナルを開いている間は `C-/` で取り消せる形で読み込みます。エディタに保存していない変更があるときは、読み込むかどうかを尋ねます。
@@ -289,41 +289,6 @@ Apple Intelligenceを使えるMac（macOS 15.1以降。日本語は15.4以降）
 読むだけのツールは確認なしで使わせ、書き換えるツールは Claude Code が毎回確認します。
 ターミナルで起動する `claude` は、Najimacs が用意した小さなスクリプトで、この接続の設定と「文書はこれらのツールで読み書きする」という指示を付けて本物の `claude` を起動します。zsh では本人の設定（`~/.zshrc` など）を読み込んでから、このスクリプトを PATH の先頭に置きます。設定ファイルは書き換えません。
 接続口はウインドウごとの一時フォルダにあり、本人しか読み書きできません。
-
-### 調べものスキル imozuru
-
-imozuru のインストール（ターミナルで実行）。`claude plugin marketplace add MaryCache/imozuru` はリポジトリの取得に失敗することがあるので、手元に取得してから登録します。
-
-```bash
-git clone https://github.com/MaryCache/imozuru.git ~/.claude/plugins/local/imozuru
-```
-
-```bash
-claude plugin marketplace add ~/.claude/plugins/local/imozuru
-```
-
-```bash
-claude plugin install imozuru@imozuru
-```
-
-`/imoduru` で呼べるようにするには、別名のスキルを `~/.claude/skills/imoduru/SKILL.md` に置きます。中身は imozuru をそのまま呼ぶだけなので、imozuru を新しい版にしても作り直す必要はありません。
-
-```markdown
----
-name: imoduru
-description: 調べものスキル imozuru（芋づる）の別名。「づ」を "du" と綴る呼び方で、/imoduru と打ったときだけ使う。
-disable-model-invocation: true
-argument-hint: "[調べたい話題]"
----
-
-これは imozuru スキルの別名です。中身は imozuru と同じです。
-
-Skill ツールで `imozuru:imozuru` を呼び出し、引数に次の文字列をそのまま渡して、あとは imozuru の手順に従ってください。
-
-$ARGUMENTS
-```
-
-新しい版にするときは、`git -C ~/.claude/plugins/local/imozuru pull` のあと `claude plugin marketplace update imozuru` と `claude plugin update imozuru@imozuru` を実行します。YouTube の字幕も取るには `yt-dlp` が要ります（`brew install yt-dlp`）。
 
 ## アイコン
 
