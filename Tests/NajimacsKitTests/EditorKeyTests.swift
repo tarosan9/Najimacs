@@ -126,7 +126,7 @@ final class EditorKeyTests: XCTestCase {
 
     func testRegionNextLineCrossesShortWrappedLine() {
         // 折り返された段落の最後の短い行へ C-n で入ると、そこから先へ進めなくなっていた
-        let paragraph = String(repeating: "構音障害のリハビリってどうやればいいんだろう？", count: 9) + "おわり"
+        let paragraph = String(repeating: "おいしいカレーってどうやったら作れるんだろう？", count: 9) + "おわり"
         let text = paragraph + "\n\n次の行\n"
         setText(text)
         press("C-@")
