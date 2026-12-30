@@ -82,7 +82,10 @@ final class ClaudeTerminalView: LocalProcessTerminalView {
 
     override func dataReceived(slice: ArraySlice<UInt8>) {
         let bytes = filter.filter(slice)
-        if !bytes.isEmpty { feedKeepingScrollPosition(bytes[...]) }
+        if !bytes.isEmpty {
+            feedKeepingScrollPosition(bytes[...])
+            followCaretWithMarkedText()
+        }
         // 制御文字の途中で止まったまま次が来なければ、少し待って流す（表示を止めない）
         guard filter.hasPending else { return }
         pendingFlushGeneration += 1
@@ -100,6 +103,8 @@ final class ClaudeTerminalView: LocalProcessTerminalView {
     var onSend: ((ArraySlice<UInt8>) -> Void)?
 
     override func send(source: TerminalView, data: ArraySlice<UInt8>) {
+        // 変換中のキーを日本語入力が使わなかったとき、プログラムのカーソルを動かさない
+        if isAskingInputMethod, markedText != nil { return }
         onSend?(data)
         super.send(source: source, data: data)
     }
@@ -131,12 +136,31 @@ final class ClaudeTerminalView: LocalProcessTerminalView {
                 return nil
             case .keyDown:
                 guard window.firstResponder === self else { return event }
-                return self.handlePageScrollKey(event) ? nil : event
+                return self.handleKeyDown(event) ? nil : event
             default:
                 return event
             }
         }
     }
+
+    /// SwiftTerm に渡す前に、SKK とスクロールのキーを扱う。処理したら true。
+    func handleKeyDown(_ event: NSEvent) -> Bool {
+        if skk.handle(event) {
+            selectNone()
+            return true
+        }
+        // SwiftTerm は、矢印や Control のキーを日本語入力に見せずにプログラムへ送る。変換中にそうなると、
+        // 変換中の文字は直らず、プログラムのカーソルだけが動く。変換中のキーは必ず先に日本語入力へ渡す
+        if markedText != nil, !event.modifierFlags.contains(.command) {
+            isAskingInputMethod = true
+            defer { isAskingInputMethod = false }
+            interpretKeyEvents([event])
+            return true
+        }
+        return handlePageScrollKey(event)
+    }
+
+    private var isAskingInputMethod = false
 
     /// ウインドウのこの位置のスクロールが、このビュー（とその中のスクロールバー）宛てか。
     func receivesScroll(at locationInWindow: NSPoint) -> Bool {
@@ -262,7 +286,7 @@ final class ClaudeTerminalView: LocalProcessTerminalView {
         if markedText != nil {
             inputContext?.discardMarkedText()
             markedText = nil
-            updateMarkedLabel()
+            updateMarkedOverlay()
         }
         needsDisplay = true
         guard process.running, process.childfd >= 0 else { return }
@@ -281,10 +305,16 @@ final class ClaudeTerminalView: LocalProcessTerminalView {
 
     // MARK: 日本語入力（NSTextInputClient）
 
+    /// 組み込みの日本語入力（SKK）。ターミナルではまずコマンドを打つので、英数字で始める。
+    private(set) lazy var skk = SKKInput(view: self, initialMode: .latin)
+
     private(set) var markedText: NSAttributedString?
     private var markedSelection = NSRange(location: 0, length: 0)
-    private var markedLabel: NSTextField?
+    private var markedOverlay: MarkedTextOverlay?
+    /// 変換中の文字を出している場所。プログラムが画面を書き換えている途中のカーソルに付いて動かないよう、覚えておく。
+    private var markedAnchor: NSRect?
 
+    /// 日本語入力から見た文書は、変換中の文字だけでできている（確定した字はプログラムのもので、もう直せない）。
     override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
         let text: NSAttributedString
         switch string {
@@ -292,20 +322,39 @@ final class ClaudeTerminalView: LocalProcessTerminalView {
         case let plain as String: text = NSAttributedString(string: plain)
         default: text = NSAttributedString()
         }
-        markedText = text.length > 0 ? text : nil
-        markedSelection = selectedRange
-        updateMarkedLabel()
+        var result = text
+        var selection = selectedRange
+        // 変換中の文字の一部だけを差し替えるよう頼まれることがある
+        if let markedText, replacementRange.location != NSNotFound, replacementRange.upperBound <= markedText.length {
+            let whole = NSMutableAttributedString(attributedString: markedText)
+            whole.replaceCharacters(in: replacementRange, with: text)
+            result = whole
+            if selection.location != NSNotFound { selection.location += replacementRange.location }
+        }
+        markedText = result.length > 0 ? result : nil
+        markedSelection = selection.location == NSNotFound ? NSRange(location: result.length, length: 0) : selection
+        updateMarkedOverlay()
+    }
+
+    /// 入力先が離れたとき、変換中のものを見えているとおりに確定する。
+    func finishComposition() {
+        skk.finish()
+        guard let markedText else { return }
+        inputContext?.discardMarkedText()
+        insertText(markedText.string, replacementRange: NSRange(location: NSNotFound, length: 0))
     }
 
     override func unmarkText() {
+        // 変換が外から打ち切られたとき、打ったものを失わないよう確定する
+        if skk.isComposing { skk.finish() }
         markedText = nil
-        updateMarkedLabel()
+        updateMarkedOverlay()
     }
 
     override func insertText(_ string: Any, replacementRange: NSRange) {
         // 確定した文字を送る。変換中の表示は消す
         markedText = nil
-        updateMarkedLabel()
+        updateMarkedOverlay()
         let text = (string as? NSAttributedString)?.string ?? string
         super.insertText(text, replacementRange: replacementRange)
     }
@@ -318,13 +367,14 @@ final class ClaudeTerminalView: LocalProcessTerminalView {
     }
 
     override func selectedRange() -> NSRange {
-        if markedText != nil { return markedSelection }
-        return super.selectedRange()
+        // SwiftTerm は画面の中の位置を返すが、変換を始めると 0 からの位置に変わり、日本語入力から見て話が合わない
+        markedText != nil ? markedSelection : NSRange(location: 0, length: 0)
     }
 
     override func attributedSubstring(forProposedRange range: NSRange, actualRange: NSRangePointer?) -> NSAttributedString? {
-        guard let markedText else { return nil }
+        guard let markedText, range.location != NSNotFound else { return nil }
         let clipped = NSIntersectionRange(range, NSRange(location: 0, length: markedText.length))
+        guard clipped.length > 0 else { return nil }
         actualRange?.pointee = clipped
         return markedText.attributedSubstring(from: clipped)
     }
@@ -334,7 +384,16 @@ final class ClaudeTerminalView: LocalProcessTerminalView {
     }
 
     /// 変換中の文字を表示している欄（テスト用）。
-    var markedTextLabel: NSTextField? { markedLabel }
+    var markedTextLabel: MarkedTextOverlay? { markedOverlay }
+
+    /// 候補の一覧を出す場所。変換している文節のところ。
+    override func firstRect(forCharacterRange range: NSRange, actualRange: NSRangePointer?) -> NSRect {
+        guard markedText != nil, let markedOverlay, let window, range.location != NSNotFound else {
+            return super.firstRect(forCharacterRange: range, actualRange: actualRange)
+        }
+        actualRange?.pointee = range
+        return window.convertToScreen(markedOverlay.convert(markedOverlay.rect(for: range), to: nil))
+    }
 
     /// カーソルの位置（このビューの座標）。SwiftTerm の firstRect は画面の座標で返す。
     private var caretRect: NSRect {
@@ -344,41 +403,37 @@ final class ClaudeTerminalView: LocalProcessTerminalView {
         return convert(window.convertFromScreen(onScreen), from: nil)
     }
 
-    private func updateMarkedLabel() {
+    private var followGeneration = 0
+
+    /// 確定した字をプログラムが表示してカーソルが動いたら、変換中の文字もそこへ動かす。
+    /// 出力が続いている間はカーソルがあちこちへ動くので、落ち着いてから動かす。
+    private func followCaretWithMarkedText() {
+        guard markedText != nil else { return }
+        followGeneration += 1
+        let generation = followGeneration
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
+            guard let self, generation == self.followGeneration, self.markedText != nil else { return }
+            self.markedAnchor = self.caretRect
+            self.updateMarkedOverlay()
+        }
+    }
+
+    private func updateMarkedOverlay() {
         guard let markedText else {
-            markedLabel?.removeFromSuperview()
-            markedLabel = nil
+            markedOverlay?.removeFromSuperview()
+            markedOverlay = nil
+            markedAnchor = nil
             return
         }
-        let label = markedLabel ?? {
-            let field = NSTextField(labelWithString: "")
-            field.drawsBackground = true
-            field.isBordered = false
-            field.lineBreakMode = .byClipping
-            field.cell?.usesSingleLineMode = true
-            addSubview(field)
-            markedLabel = field
-            return field
-        }()
-        let text = NSMutableAttributedString(string: markedText.string, attributes: [
-            // ターミナルのフォントは字の幅を半角に固定しているので、ふつうの幅のフォントで描く
-            .font: NSFont(name: font.fontName, size: font.pointSize) ?? font,
-            .foregroundColor: nativeForegroundColor,
-            .underlineStyle: NSUnderlineStyle.single.rawValue,
-        ])
-        // 変換中の文節（選ばれているところ）は太い下線にする
-        let selected = NSIntersectionRange(markedSelection, NSRange(location: 0, length: text.length))
-        if selected.length > 0 {
-            text.addAttribute(.underlineStyle, value: NSUnderlineStyle.thick.rawValue, range: selected)
-        }
-        label.attributedStringValue = text
-        label.backgroundColor = nativeBackgroundColor
-        label.sizeToFit()
-        let caret = caretRect
-        var frame = label.frame
-        frame.size.height = max(frame.height, caret.height)
-        frame.origin.x = max(0, min(caret.minX, bounds.width - frame.width))
-        frame.origin.y = caret.minY + (caret.height - frame.height) / 2
-        label.frame = frame
+        let anchor = markedAnchor ?? caretRect
+        markedAnchor = anchor
+        let overlay = markedOverlay ?? MarkedTextOverlay(frame: .zero)
+        markedOverlay = overlay
+        // カーソルのビューは後から加わることがあるので、いつもいちばん上に置く
+        if subviews.last !== overlay { addSubview(overlay) }
+        // ターミナルのフォントは字の幅を半角に固定しているので、ふつうの幅のフォントで描く
+        overlay.show(markedText, selection: markedSelection, font: NSFont(name: font.fontName, size: font.pointSize) ?? font,
+                     color: nativeForegroundColor, background: nativeBackgroundColor, caretColor: caretColor,
+                     at: anchor, in: bounds)
     }
 }

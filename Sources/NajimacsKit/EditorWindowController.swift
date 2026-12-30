@@ -544,6 +544,8 @@ public final class EditorWindowController: NSWindowController, NSTextViewDelegat
         }
         SKKLibrary.shared.prepare()
         EditorSettings.skkEnabled = true
+        // ターミナルは英数字で始まるが、ターミナルにいるときに SKK を始めたなら、すぐ日本語を打てるようにする
+        if let terminalPane, terminalPane.hasFocus { terminalPane.skk?.startJapanese() }
         echo(SKKLibrary.shared.hasDictionary
              ? "SKK: 漢字にする語は頭を大文字か「;」で始め、空白で変換、Return で確定"
              : "SKK: 辞書がありません。「編集」→「SKKの辞書フォルダを開く」に SKK-JISYO.L を入れてください")
@@ -558,9 +560,13 @@ public final class EditorWindowController: NSWindowController, NSTextViewDelegat
     @objc private func finishSKK() {
         textView.skk.finish()
         isearchField.skk.finish()
+        terminalPane?.skk?.finish()
     }
 
-    @objc private func skkSettingDidChange() { scheduleModeLineUpdate() }
+    @objc private func skkSettingDidChange() {
+        scheduleModeLineUpdate()
+        terminalPane?.updateSKKLabel()
+    }
 
     // MARK: アウトラインモード
 
@@ -863,6 +869,8 @@ public final class EditorWindowController: NSWindowController, NSTextViewDelegat
 
     private func applyPaneShades(theme: EditorTheme) {
         let terminalFocused = isTerminalVisible && (terminalPane?.hasFocus ?? false)
+        // SwiftTerm の resignFirstResponder は上書きできないので、入力先が離れたことをここで知って確定する
+        if !terminalFocused { (terminalPane?.terminalView as? ClaudeTerminalView)?.finishComposition() }
         // ターミナルで Claude Code に「選択したところ」を頼むときのために、選択範囲を見せておく
         textView.keepsSelectionVisible = terminalFocused
         let shades = PaneShade.panes(terminalVisible: isTerminalVisible, terminalFocused: terminalPane?.hasFocus ?? false)

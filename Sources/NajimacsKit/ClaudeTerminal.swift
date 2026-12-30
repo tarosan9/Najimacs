@@ -14,6 +14,8 @@ final class ClaudeTerminalPane: NSView, LocalProcessTerminalViewDelegate {
     weak var host: ClaudeTerminalPaneHost?
     private(set) var terminalView: LocalProcessTerminalView?
     private let titleLabel = NSTextField(labelWithString: "ターミナル")
+    /// SKK の今のモード。オフの間は空。
+    let skkLabel = NSTextField(labelWithString: "")
     private let header = NSView()
     private(set) var isRunning = false
     private var setup: ClaudeTerminalSetup?
@@ -47,9 +49,13 @@ final class ClaudeTerminalPane: NSView, LocalProcessTerminalViewDelegate {
         close.controlSize = .small
         close.font = .systemFont(ofSize: 11)
         close.toolTip = "ターミナルを隠す（⌥⌘K）。中のプログラムは動いたままです"
-        for view in [header, titleLabel, close] as [NSView] { view.translatesAutoresizingMaskIntoConstraints = false }
+        skkLabel.font = .systemFont(ofSize: 11, weight: .medium)
+        skkLabel.textColor = .labelColor
+        skkLabel.toolTip = "C-j で日本語、l で英数字"
+        for view in [header, titleLabel, skkLabel, close] as [NSView] { view.translatesAutoresizingMaskIntoConstraints = false }
         addSubview(header)
         header.addSubview(titleLabel)
+        header.addSubview(skkLabel)
         header.addSubview(close)
         NSLayoutConstraint.activate([
             header.topAnchor.constraint(equalTo: topAnchor),
@@ -58,7 +64,9 @@ final class ClaudeTerminalPane: NSView, LocalProcessTerminalViewDelegate {
             header.heightAnchor.constraint(equalToConstant: Self.headerHeight),
             titleLabel.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 8),
             titleLabel.centerYAnchor.constraint(equalTo: header.centerYAnchor),
-            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: close.leadingAnchor, constant: -8),
+            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: skkLabel.leadingAnchor, constant: -8),
+            skkLabel.trailingAnchor.constraint(equalTo: close.leadingAnchor, constant: -8),
+            skkLabel.centerYAnchor.constraint(equalTo: header.centerYAnchor),
             close.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -6),
             close.centerYAnchor.constraint(equalTo: header.centerYAnchor),
         ])
@@ -88,6 +96,8 @@ final class ClaudeTerminalPane: NSView, LocalProcessTerminalViewDelegate {
             terminal.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
         terminalView = terminal
+        terminal.skk.modeDidChange = { [weak self] in self?.updateSKKLabel() }
+        updateSKKLabel()
         applyFont()
         if let theme { apply(theme: theme) }
         titleLabel.stringValue = "ターミナルを起動しています…"
@@ -155,6 +165,10 @@ final class ClaudeTerminalPane: NSView, LocalProcessTerminalViewDelegate {
     func redraw() {
         (terminalView as? ClaudeTerminalView)?.redrawEverything()
     }
+
+    var skk: SKKInput? { (terminalView as? ClaudeTerminalView)?.skk }
+
+    func updateSKKLabel() { skkLabel.stringValue = skk?.modeLabel ?? "" }
 
     func focus() {
         guard let terminalView else { return }

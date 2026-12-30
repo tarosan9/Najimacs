@@ -76,8 +76,9 @@ public final class SKKEngine {
     private let system: () -> [SKKDictionarySource]
 
     /// `system` は候補を引くたびに呼ぶ。辞書を読み込み終えるまで待たせてもよい。
-    public init(user: SKKUserDictionary, system: @escaping () -> [SKKDictionarySource]) {
+    public init(user: SKKUserDictionary, mode: Mode = .hiragana, system: @escaping () -> [SKKDictionarySource]) {
         self.user = user
+        self.mode = mode
         self.system = system
     }
 

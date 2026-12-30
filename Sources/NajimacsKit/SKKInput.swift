@@ -60,11 +60,12 @@ final class SKKLibrary {
     }
 }
 
-/// テキストビューのキー入力を SKK に通す。本文と検索語の欄で使う。
+/// 文字を入れるビューのキー入力を SKK に通す。本文、検索語の欄、ターミナルで使う。
 @MainActor
 final class SKKInput {
-    private unowned let view: NSTextView
-    private lazy var engine = SKKEngine(user: SKKLibrary.shared.user) {
+    private unowned let view: NSView & NSTextInputClient
+    private let initialMode: SKKEngine.Mode
+    private lazy var engine = SKKEngine(user: SKKLibrary.shared.user, mode: initialMode) {
         MainActor.assumeIsolated { SKKLibrary.shared.dictionaries() }
     }
     private let panel = SKKCandidatePanel()
@@ -72,7 +73,10 @@ final class SKKInput {
     private var isApplying = false
     var modeDidChange: (() -> Void)?
 
-    init(view: NSTextView) { self.view = view }
+    init(view: NSView & NSTextInputClient, initialMode: SKKEngine.Mode = .hiragana) {
+        self.view = view
+        self.initialMode = initialMode
+    }
 
     var isEnabled: Bool { EditorSettings.skkEnabled }
     var isComposing: Bool { isEnabled && engine.isComposing }
@@ -100,6 +104,13 @@ final class SKKInput {
         return output.handled
     }
 
+    /// 英数字になっていれば、日本語に戻す（C-j と同じ）。
+    func startJapanese() {
+        guard isEnabled, engine.mode == .latin || engine.mode == .wide else { return }
+        apply(engine.handle(.kakutei).commit)
+        modeDidChange?()
+    }
+
     /// 変換中のものを確定して本文に入れる。
     func finish() {
         guard !isApplying, engine.isComposing else { return }
@@ -118,7 +129,7 @@ final class SKKInput {
                                replacementRange: NSRange(location: NSNotFound, length: 0))
             if marked.isEmpty { view.unmarkText() }
         }
-        view.scrollRangeToVisible(view.selectedRange())
+        if let text = view as? NSTextView { text.scrollRangeToVisible(text.selectedRange()) }
         panel.show(engine.choices, remaining: engine.remainingChoices, below: view)
     }
 
@@ -164,7 +175,7 @@ final class SKKCandidatePanel {
     }()
     private(set) var text = ""
 
-    func show(_ choices: [SKKEngine.Choice], remaining: Int, below view: NSTextView) {
+    func show(_ choices: [SKKEngine.Choice], remaining: Int, below view: NSView & NSTextInputClient) {
         guard !choices.isEmpty, let window = view.window else {
             if !text.isEmpty {
                 text = ""

@@ -18,7 +18,7 @@ TextEditと同じ構成（NSDocument + NSTextView）で作った、macOS用の�
 感想、要望、不具合の連絡は [Issues](../../issues) にお寄せください。個人で作っているので、お返事に時間がかかることや、要望に応えられないことがあります。
 Issues は誰でも読めます。個人情報や、公開したくない文章は書かないでください。
 
-現在のバージョンは2.1です。変更点は [CHANGELOG.md](CHANGELOG.md) にあります。
+現在のバージョンは2.2です。変更点は [CHANGELOG.md](CHANGELOG.md) にあります。
 
 ## 動作環境
 
@@ -32,7 +32,7 @@ Issues は誰でも読めます。個人情報や、公開したくない文章�
 
 ## ダウンロード（試用版）
 
-[Releases](https://github.com/tarosan9/Najimacs/releases) から `Najimacs-2.1.zip` をダウンロードします。Apple シリコン（M1 以降）の Mac 用です。
+[Releases](https://github.com/tarosan9/Najimacs/releases) から `Najimacs-2.2.zip` をダウンロードします。Apple シリコン（M1 以降）の Mac 用です。
 
 1. zip を開き、出てきた Najimacs を「アプリケーション」フォルダに移します。
 2. Najimacs を開きます。「開いていません」などの警告が出るので、「完了」を押します（「ゴミ箱に入れる」は押さないでください）。
@@ -133,7 +133,9 @@ Metaは Option キーです。`ESC` に続けて押しても Meta になりま�
 - Shift が1字早すぎたり遅すぎたりした `KAnji` `kAnji` `OkurU` も、正しく打ったときと同じに扱います。
 - 辞書にない語は「【登録 よみ】」と出ます。漢字を打って `Return` で覚え、`C-g` でやめます。
 - 今のモードは、本文の下のモードラインに「SKK:かな」のように出ます。
-- 使えるのは本文と、画面下の検索語などの欄です。ターミナルでは Mac の日本語入力を使います。
+- 使えるのは本文、画面下の検索語などの欄、ターミナルです。
+- ターミナルでは、`claude` などのコマンドを打てるよう英数字で始まります。`C-j` で日本語に、`l` で英数字に切り替えます。モードは本文と別に覚え、ターミナルの見出しの右に「SKK:英数」のように出ます。
+- ターミナルでの `C-x C-j` は中のプログラムに届くので、SKK を始める・終えるには「編集」メニューを使います。SKK がオンの間、`C-j` は SKK が使い、プログラムには届きません。
 - ふつうの SKK と違い、`/` は「/」をそのまま入れます。英字のつづりで辞書を引く機能は、押し間違えると戸惑うので付けていません。
 - 数値変換（`#`）、接頭辞・接尾辞（`>`）、候補の注釈の表示は未実装です。
 
@@ -333,6 +335,7 @@ swift scripts/make-icon.swift
 - `Sources/NajimacsKit/Document.swift`: ファイルの読み書き
 - `Sources/NajimacsKit/ClaudeCode.swift`: `claude` コマンドの場所と、ターミナルで起動するための設定とスクリプト（UI非依存）
 - `Sources/NajimacsKit/EditorBridge.swift`: Claude Code に渡すツール、MCP の受け答え、ウインドウごとの MCP サーバーと中継（`Najimacs --mcp-bridge`）
+- `Sources/NajimacsKit/MarkedTextOverlay.swift`: ターミナルで変換中の文字の表示
 - `Sources/NajimacsKit/ClaudeTerminal.swift`: ウインドウ下のターミナル（[SwiftTerm](https://github.com/migueldeicaza/SwiftTerm)）
 - `Sources/NajimacsKit/AboutPanel.swift`: 「Najimacsについて」の連絡先と応援のリンク
 
