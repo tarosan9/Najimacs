@@ -25,6 +25,8 @@ final class ReadmeKeyTests: XCTestCase {
 
     override func setUp() async throws {
         _ = NSApplication.shared
+        // 試す Mac で AquaSKK などを選んでいても、C-j の結果が変わらないようにする
+        SKKInput.selectedInputSource = { _ in "com.apple.keylayout.ABC" }
         document = Document()
         document.makeWindowControllers()
         controller = document.windowControllers.first as? EditorWindowController

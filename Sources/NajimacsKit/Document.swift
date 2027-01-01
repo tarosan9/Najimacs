@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 @objc(NajimacsDocument)
 public final class Document: NSDocument {
     public let textStorage = NSTextStorage()
-    public private(set) var format = TextFormat()
+    public private(set) var format = EditorSettings.newFileFormat
 
     /// メニューで明示的に切り替えたときの値。nilなら拡張子で決める。
     var markdownOverride: Bool?
@@ -48,6 +48,64 @@ public final class Document: NSDocument {
         document.makeWindowControllers()
         document.editorController?.textView.setSelectedRange(NSRange(location: 0, length: 0))
         document.showWindows()
+    }
+
+    // MARK: 新しい文書
+
+    /// 「新規ウインドウ」か「新規タブ」。タブは beside のウインドウ（なければ、いちばん手前の編集ウインドウ）に足す。
+    static func openNew(asTab: Bool, beside: NSWindow? = nil) {
+        do {
+            guard let document = try NSDocumentController.shared.openUntitledDocumentAndDisplay(false) as? Document else { return }
+            document.makeWindowControllers()
+            document.showNew(asTab: asTab, beside: beside)
+        } catch {
+            NSApp.presentError(error)
+        }
+    }
+
+    func showNew(asTab: Bool, beside: NSWindow? = nil) {
+        guard let controller = editorController, let window = controller.window else { return }
+        if asTab, let parent = beside ?? Self.frontEditorWindow(except: window) {
+            hasShownWindows = true
+            parent.addTabbedWindow(window, ordered: .above)
+            showWindows()
+            return
+        }
+        // 「新規ウインドウ」は、Mac の設定が「書類をタブで開く: 常に」でも、別のウインドウにする
+        hasShownWindows = true
+        window.tabbingMode = .disallowed
+        showWindows()
+        window.tabbingMode = .automatic
+        // タブを禁じている間は、タブバーを切り替えられない
+        controller.setTabBarVisible(asTab || EditorSettings.newFileShowsTabBar)
+    }
+
+    private static func frontEditorWindow(except window: NSWindow) -> NSWindow? {
+        NSApp.orderedWindows.first {
+            $0 !== window && $0.isVisible && !$0.isMiniaturized && $0.windowController is EditorWindowController
+        }
+    }
+
+    private var hasShownWindows = false
+
+    public override func showWindows() {
+        joinFrontWindowAsTab()
+        super.showWindows()
+        // 起動したときなど、メニューを通らずに開いた新しい文書にも「新規ファイル」の設定を使う
+        if !hasShownWindows, fileURL == nil, autosavedContentsFileURL == nil, !isTutorial {
+            editorController?.setTabBarVisible(EditorSettings.newFileShowsTabBar)
+        }
+        hasShownWindows = true
+    }
+
+    /// 設定が「タブで開く」なら、初めて出すファイルを手前のウインドウのタブにする。
+    /// すでに出ているもの（前回の状態から戻したウインドウなど）は、開き直しても動かさない。
+    private func joinFrontWindowAsTab() {
+        guard EditorSettings.opensFilesInTabs, !hasShownWindows, fileURL != nil,
+              let window = editorController?.window, !window.isVisible, !window.isMiniaturized,
+              (window.tabbedWindows?.count ?? 1) <= 1,
+              let parent = Self.frontEditorWindow(except: window) else { return }
+        parent.addTabbedWindow(window, ordered: .above)
     }
 
     private var editorController: EditorWindowController? {

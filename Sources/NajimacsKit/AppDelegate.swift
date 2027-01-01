@@ -13,9 +13,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         NSApp.activate(ignoringOtherApps: true)
     }
 
-    @objc private func showAppearanceSettings(_ sender: Any?) {
-        AppearanceWindowController.shared.present()
+    @objc private func showSettings(_ sender: Any?) {
+        SettingsWindowController.shared.present()
     }
+
+    @objc private func newWindow(_ sender: Any?) { Document.openNew(asTab: false) }
+
+    @objc private func newTab(_ sender: Any?) { Document.openNew(asTab: true) }
 
     @objc private func showAbout(_ sender: Any?) {
         AboutPanel.show()
@@ -33,17 +37,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
 
     @objc private func useLastFolder(_ sender: Any?) { EditorSettings.startFolder = nil }
 
-    @objc private func chooseStartFolder(_ sender: Any?) {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.canCreateDirectories = true
-        panel.directoryURL = StartFolder.current
-        panel.message = "「開く」と「保存」を、いつも始めるフォルダを選んでください。"
-        panel.prompt = "選ぶ"
-        guard panel.runModal() == .OK, let folder = panel.url else { return }
-        EditorSettings.startFolder = folder
-    }
+    @objc private func chooseStartFolder(_ sender: Any?) { StartFolder.choose() }
 
     public func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         let folder = EditorSettings.startFolder
@@ -64,14 +58,15 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         let appMenu = submenu(of: main, title: "Najimacs")
         appMenu.addItem(withTitle: "Najimacsについて", action: #selector(showAbout(_:)), keyEquivalent: "").target = self
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "外観…", action: #selector(showAppearanceSettings(_:)), keyEquivalent: ",").target = self
+        appMenu.addItem(withTitle: "設定…", action: #selector(showSettings(_:)), keyEquivalent: ",").target = self
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Najimacsを隠す", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Najimacsを終了", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
 
         let file = submenu(of: main, title: "ファイル")
-        file.addItem(withTitle: "新規", action: #selector(NSDocumentController.newDocument(_:)), keyEquivalent: "n")
+        file.addItem(withTitle: "新規ウインドウ", action: #selector(newWindow(_:)), keyEquivalent: "n").target = self
+        file.addItem(withTitle: "新規タブ", action: #selector(newTab(_:)), keyEquivalent: "t").target = self
         file.addItem(withTitle: "開く…", action: #selector(NSDocumentController.openDocument(_:)), keyEquivalent: "o")
         file.addItem(.separator())
         file.addItem(withTitle: "閉じる", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
@@ -111,6 +106,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
 
         let format = submenu(of: main, title: "フォーマット")
         let fonts = format.addItem(withTitle: "フォントパネルを表示", action: #selector(NSFontManager.orderFrontFontPanel(_:)), keyEquivalent: "t")
+        // ⌘T は「新規タブ」に使う
+        fonts.keyEquivalentModifierMask = [.command, .option]
         fonts.target = NSFontManager.shared
         let bigger = format.addItem(withTitle: "大きく", action: #selector(NSFontManager.modifyFont(_:)), keyEquivalent: "+")
         bigger.target = NSFontManager.shared
@@ -144,6 +141,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         view.addItem(.separator())
         let terminal = view.addItem(withTitle: "ターミナル", action: #selector(EditorWindowController.toggleClaudeTerminal(_:)), keyEquivalent: "k")
         terminal.keyEquivalentModifierMask = [.command, .option]
+        addChoices(to: view, title: "ターミナルの位置", action: #selector(EditorWindowController.setTerminalPosition(_:)),
+                   choices: TerminalPosition.allCases.map { ($0.label, $0) })
         let switchFocus = view.addItem(withTitle: "本文とターミナルを行き来する", action: #selector(EditorWindowController.switchEditorAndTerminal(_:)), keyEquivalent: "j")
         switchFocus.keyEquivalentModifierMask = [.command, .option]
         let redraw = view.addItem(withTitle: "ターミナルを描き直す", action: #selector(EditorWindowController.redrawClaudeTerminal(_:)), keyEquivalent: "l")

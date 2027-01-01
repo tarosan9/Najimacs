@@ -20,6 +20,21 @@ enum StartFolder {
         return FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDirectory) && isDirectory.boolValue
     }
 
+    /// いつも始めるフォルダを選ぶ。やめたら false。
+    @discardableResult
+    static func choose() -> Bool {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.directoryURL = current
+        panel.message = "「開く」と「保存」を、いつも始めるフォルダを選んでください。"
+        panel.prompt = "選ぶ"
+        guard panel.runModal() == .OK, let folder = panel.url else { return false }
+        EditorSettings.startFolder = folder
+        return true
+    }
+
     /// メニューに出す、ホームを ~ にした場所。
     static func label(_ folder: URL) -> String { (folder.path as NSString).abbreviatingWithTildeInPath }
 }

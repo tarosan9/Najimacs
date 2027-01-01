@@ -6,7 +6,7 @@ protocol ClaudeTerminalPaneHost: AnyObject {
     func claudeTerminalPaneWantsToHide()
 }
 
-/// 編集ウインドウの下に出すターミナル。開くとシェルを起動し、プロンプトで待つ。
+/// 編集ウインドウの下（設定により右か左）に出すターミナル。開くとシェルを起動し、プロンプトで待つ。
 /// そこで `claude` と打って起動した Claude Code は、ウインドウの MCP サーバーを通して、編集中の文書を読み書きできる。
 final class ClaudeTerminalPane: NSView, LocalProcessTerminalViewDelegate {
     /// テストではシェルや Claude Code を起動せず、ターミナルの表示だけを作る。
@@ -267,6 +267,16 @@ final class ClaudeTerminalPane: NSView, LocalProcessTerminalViewDelegate {
         // SwiftTerm と同じく、行の高さは ascent + descent + leading を切り上げたもの
         let cell = ceil(CTFontGetAscent(font) + CTFontGetDescent(font) + CTFontGetLeading(font))
         return headerHeight + cell * CGFloat(rows) + 1
+    }
+
+    /// ふつうの端末の桁数。左右に出すときの幅の目安。
+    static let standardColumns = 80
+
+    /// ターミナルに columns 桁が入るペインの幅。
+    static func width(forColumns columns: Int, font: NSFont = font) -> CGFloat {
+        // SwiftTerm は「W」の幅をマスの幅にし、右端にスクロールバーの分を空ける
+        let cell = ("W" as NSString).size(withAttributes: [.font: font]).width
+        return ceil(cell * CGFloat(columns)) + NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) + 1
     }
 
     // MARK: LocalProcessTerminalViewDelegate（SwiftTerm はメインスレッドで呼ぶ）

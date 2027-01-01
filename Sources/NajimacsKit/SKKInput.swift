@@ -84,7 +84,7 @@ final class SKKInput {
 
     /// 処理したら true。false なら、変換中だったものは確定してあるので、キーを本来の働きに回す。
     func handle(_ event: NSEvent) -> Bool {
-        guard isEnabled else { return false }
+        guard isEnabled else { return passToExternalSKK(event) }
         // SKK に切り替える前から Mac の日本語入力で変換中なら、そちらを終えてもらう
         if view.hasMarkedText(), !engine.isComposing { return false }
         guard let key = SKKInput.key(for: event) else {
@@ -102,6 +102,20 @@ final class SKKInput {
         apply(output.commit)
         if engine.mode != mode { modeDidChange?() }
         return output.handled
+    }
+
+    /// 今選ばれている入力ソースの ID。テストで差し替える。
+    static var selectedInputSource: (NSView) -> String? = { $0.inputContext?.selectedKeyboardInputSource }
+    /// Mac の入力ソースにキーを渡す。テストで差し替える。
+    static var sendToInputSource: (NSView, NSEvent) -> Void = { $0.interpretKeyEvents([$1]) }
+
+    /// AquaSKK や macSKK を選んでいる間は、C-j を改行にせず渡す。日本語に切り替えるキーなので、
+    /// こちらで使うと英数字から戻れなくなる。変換中のキーは、もともと各ビューが渡している。
+    private func passToExternalSKK(_ event: NSEvent) -> Bool {
+        guard SKKInput.key(for: event) == .kakutei, !view.hasMarkedText(),
+              SKKInput.selectedInputSource(view)?.localizedCaseInsensitiveContains("skk") == true else { return false }
+        SKKInput.sendToInputSource(view, event)
+        return true
     }
 
     /// 英数字になっていれば、日本語に戻す（C-j と同じ）。

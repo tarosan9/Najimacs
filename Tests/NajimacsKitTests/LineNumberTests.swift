@@ -90,7 +90,7 @@ final class LineNumberTests: XCTestCase {
         XCTAssertEqual(numbers, [1, 2, 3, 4])
     }
 
-    func testTogglingChangesTheTextWidthInEveryWindow() {
+    func testTogglingChangesTheTextWidth() {
         setText("a")
         XCTAssertFalse(ruler.isHidden)
         let width = ruler.width

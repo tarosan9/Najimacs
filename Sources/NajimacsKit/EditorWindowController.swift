@@ -1,5 +1,21 @@
 import AppKit
 
+/// ターミナルを出す場所。
+enum TerminalPosition: String, CaseIterable {
+    case bottom, right, left
+
+    var label: String {
+        switch self {
+        case .bottom: "下"
+        case .right: "右"
+        case .left: "左"
+        }
+    }
+
+    /// 本文と左右に並べるか。
+    var isBeside: Bool { self != .bottom }
+}
+
 enum EditorSettings {
     private static let fontNameKey = "fontName"
     private static let fontSizeKey = "fontSize"
@@ -25,7 +41,53 @@ enum EditorSettings {
 
     static var wrapsLines: Bool {
         get { UserDefaults.standard.object(forKey: wrapsLinesKey) as? Bool ?? true }
-        set { UserDefaults.standard.set(newValue, forKey: wrapsLinesKey) }
+        set {
+            UserDefaults.standard.set(newValue, forKey: wrapsLinesKey)
+            NotificationCenter.default.post(name: wrapsLinesDidChange, object: nil)
+        }
+    }
+
+    static let wrapsLinesDidChange = Notification.Name("NajimacsWrapsLinesDidChange")
+    static let autoIndentDidChange = Notification.Name("NajimacsAutoIndentDidChange")
+
+    private static let newFileEncodingKey = "newFileEncoding"
+    private static let newFileLineEndingKey = "newFileLineEnding"
+    private static let newFileTabBarKey = "newFileShowsTabBar"
+
+    /// 新しい文書の文字コードと改行コード。初期値は UTF-8 と LF。
+    static var newFileFormat: TextFormat {
+        get {
+            let defaults = UserDefaults.standard
+            return TextFormat(
+                encoding: defaults.string(forKey: newFileEncodingKey).flatMap(TextEncoding.init) ?? .utf8,
+                lineEnding: defaults.string(forKey: newFileLineEndingKey).flatMap(LineEnding.init) ?? .lf)
+        }
+        set {
+            UserDefaults.standard.set(newValue.encoding.rawValue, forKey: newFileEncodingKey)
+            UserDefaults.standard.set(newValue.lineEnding.rawValue, forKey: newFileLineEndingKey)
+        }
+    }
+
+    /// 新しい文書のウインドウに、タブが1つでもタブバーを出すか。
+    /// 決めるまでは、これまでに「表示」メニューで選んだとおり（選んだことがなければ出さない）。
+    static var newFileShowsTabBar: Bool {
+        get { UserDefaults.standard.object(forKey: newFileTabBarKey) as? Bool ?? rememberedTabBar.values.contains { $0 as? Bool == true } }
+        set { UserDefaults.standard.set(newValue, forKey: newFileTabBarKey) }
+    }
+
+    /// 「表示」メニューの「タブバーを表示」について、AppKit が覚えている値。次に開くウインドウがこれに従う。
+    static var rememberedTabBar: [String: Any] {
+        UserDefaults.standard.dictionaryRepresentation().filter {
+            $0.key.hasPrefix("NSWindowTabbing") && $0.key.contains("EditorWindowController")
+        }
+    }
+
+    private static let opensFilesInTabsKey = "opensFilesInTabs"
+
+    /// ファイルを開くとき、手前のウインドウのタブにするか。初期値はしない（Mac の設定「書類をタブで開く」に従う）。
+    static var opensFilesInTabs: Bool {
+        get { UserDefaults.standard.bool(forKey: opensFilesInTabsKey) }
+        set { UserDefaults.standard.set(newValue, forKey: opensFilesInTabsKey) }
     }
 
     private static let autoIndentKey = "autoIndent"
@@ -50,7 +112,10 @@ enum EditorSettings {
 
     static var autoIndent: Bool {
         get { UserDefaults.standard.object(forKey: autoIndentKey) as? Bool ?? true }
-        set { UserDefaults.standard.set(newValue, forKey: autoIndentKey) }
+        set {
+            UserDefaults.standard.set(newValue, forKey: autoIndentKey)
+            NotificationCenter.default.post(name: autoIndentDidChange, object: nil)
+        }
     }
 
     private static let lineNumbersKey = "showsLineNumbers"
@@ -96,6 +161,18 @@ enum EditorSettings {
         }
     }
 
+    private static let terminalPositionKey = "terminalPosition"
+    static let terminalPositionDidChange = Notification.Name("NajimacsTerminalPositionDidChange")
+
+    /// ターミナルを本文の下、右、左のどこに出すか。初期値は下。
+    static var terminalPosition: TerminalPosition {
+        get { UserDefaults.standard.string(forKey: terminalPositionKey).flatMap(TerminalPosition.init) ?? .bottom }
+        set {
+            UserDefaults.standard.set(newValue.rawValue, forKey: terminalPositionKey)
+            NotificationCenter.default.post(name: terminalPositionDidChange, object: nil)
+        }
+    }
+
     private static let writingToolsKey = "writingToolsEnabled"
     static let writingToolsDidChange = Notification.Name("NajimacsWritingToolsDidChange")
 
@@ -115,7 +192,7 @@ public final class EditorWindowController: NSWindowController, NSTextViewDelegat
     public let textView: EmacsTextView
     /// 本文（とプレビュー）を左右に並べる分割。
     private let splitView = NSSplitView()
-    /// 上に本文、下にターミナルを並べる分割。
+    /// 本文とターミナルを並べる分割。ターミナルは下、右、左のどれか（EditorSettings.terminalPosition）。
     private let outerSplitView = NSSplitView()
     private let scrollView = NSScrollView()
     /// 行番号と本文を左右に並べたもの。
@@ -174,6 +251,10 @@ public final class EditorWindowController: NSWindowController, NSTextViewDelegat
         NotificationCenter.default.addObserver(
             self, selector: #selector(lineNumbersSettingDidChange), name: EditorSettings.lineNumbersDidChange, object: nil)
         NotificationCenter.default.addObserver(
+            self, selector: #selector(wrapsLinesSettingDidChange), name: EditorSettings.wrapsLinesDidChange, object: nil)
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(autoIndentSettingDidChange), name: EditorSettings.autoIndentDidChange, object: nil)
+        NotificationCenter.default.addObserver(
             self, selector: #selector(storageDidChange), name: NSTextStorage.didProcessEditingNotification, object: storage)
         NotificationCenter.default.addObserver(
             self, selector: #selector(skkSettingDidChange), name: EditorSettings.skkDidChange, object: nil)
@@ -182,6 +263,9 @@ public final class EditorWindowController: NSWindowController, NSTextViewDelegat
             self, selector: #selector(finishSKK), name: NSMenu.didBeginTrackingNotification, object: nil)
         textView.skk.modeDidChange = { [weak self] in self?.scheduleModeLineUpdate() }
         if EditorSettings.skkEnabled { SKKLibrary.shared.prepare() }
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(terminalPositionSettingDidChange),
+            name: EditorSettings.terminalPositionDidChange, object: nil)
         // 折り返しや見出しの開閉で行の位置が変わったときも、番号を描き直す
         textView.postsFrameChangedNotifications = true
         NotificationCenter.default.addObserver(
@@ -204,6 +288,27 @@ public final class EditorWindowController: NSWindowController, NSTextViewDelegat
                 DispatchQueue.main.async { self?.updatePaneShades() }
             }
         }
+    }
+
+    // MARK: タブ
+
+    /// タブバーの「＋」。このウインドウに新しい文書のタブを足す。
+    public override func newWindowForTab(_ sender: Any?) {
+        Document.openNew(asTab: true, beside: window)
+    }
+
+    /// タブが1つだけのときに、タブバーを出すか隠すか。
+    func setTabBarVisible(_ visible: Bool) {
+        guard let window, (window.tabbedWindows?.count ?? 1) <= 1,
+              (window.tabGroup?.isTabBarVisible ?? false) != visible else { return }
+        // AppKit は最後の状態を覚えて、次に開くファイルにも使う。ここで変えるのは
+        // このウインドウだけにしたいので、覚えている値を元に戻す
+        let remembered = EditorSettings.rememberedTabBar
+        window.toggleTabBar(nil)
+        for key in EditorSettings.rememberedTabBar.keys where remembered[key] == nil {
+            UserDefaults.standard.removeObject(forKey: key)
+        }
+        for (key, value) in remembered { UserDefaults.standard.set(value, forKey: key) }
     }
 
     // MARK: ウインドウの位置
@@ -691,16 +796,13 @@ public final class EditorWindowController: NSWindowController, NSTextViewDelegat
 
     /// C-c t: ターミナルを出して入力先にする。初めてなら（終了していたら）シェルを起動する。
     func focusClaudeTerminal() {
-        // 作ったばかりのペインは隠れておらず、仮の大きさ（240pt）を持っているので、それも高さを決め直す
+        // 作ったばかりのペインは隠れておらず、仮の大きさ（600×240pt）を持っているので、それも大きさを決め直す
         let isNew = terminalPane == nil
         let pane = terminalPane ?? makeTerminalPane()
-        if isNew || pane.isHidden || pane.frame.height < 1 {
+        if isNew || pane.isHidden || pane.frame.height < 1 || pane.frame.width < 1 {
             pane.isHidden = false
-            outerSplitView.layoutSubtreeIfNeeded()
-            let total = outerSplitView.bounds.height
-            outerSplitView.setPosition(total - Self.terminalHeight(in: total), ofDividerAt: 0)
-            // シェルを起動する前に、端末の行数を見えている高さに合わせておく
-            outerSplitView.layoutSubtreeIfNeeded()
+            // シェルを起動する前に、端末の行数と桁数を見えている大きさに合わせておく
+            sizeTerminalPane()
         }
         if !pane.isRunning {
             pane.startIfNeeded(workingDirectory: (document as? Document)?.fileURL?.deletingLastPathComponent() ?? StartFolder.current)
@@ -716,6 +818,63 @@ public final class EditorWindowController: NSWindowController, NSTextViewDelegat
         let needed = ClaudeTerminalPane.height(forRows: ClaudeTerminalPane.minimumRows, font: font)
         let editorMinimum: CGFloat = 120
         return max(0, min(max(180, total * 0.4, needed), total - editorMinimum))
+    }
+
+    /// 左右に出したときのターミナルの幅。全体の4割を目安に、ふつうの端末の幅（80桁）を確保する。
+    /// ただし本文より広くはしない。
+    static func terminalWidth(in total: CGFloat, font: NSFont = ClaudeTerminalPane.font) -> CGFloat {
+        let needed = ClaudeTerminalPane.width(forColumns: ClaudeTerminalPane.standardColumns, font: font)
+        return max(0, min(max(total * 0.4, needed), total * 0.5))
+    }
+
+    /// 今の場所での標準の大きさにする。
+    private func sizeTerminalPane() {
+        outerSplitView.layoutSubtreeIfNeeded()
+        let size = outerSplitView.bounds.size
+        let divider: CGFloat
+        switch EditorSettings.terminalPosition {
+        case .bottom: divider = size.height - Self.terminalHeight(in: size.height)
+        case .right: divider = size.width - Self.terminalWidth(in: size.width)
+        case .left: divider = Self.terminalWidth(in: size.width)
+        }
+        outerSplitView.setPosition(divider, ofDividerAt: 0)
+        outerSplitView.layoutSubtreeIfNeeded()
+    }
+
+    /// 「表示」→「ターミナルの位置」。すべてのウインドウに効く。
+    @objc func setTerminalPosition(_ sender: NSMenuItem) {
+        guard let position = sender.representedObject as? TerminalPosition else { return }
+        EditorSettings.terminalPosition = position
+    }
+
+    @objc private func terminalPositionSettingDidChange() {
+        guard let terminalPane else { return }
+        // 並べ替えると入力先が外れることがあるので、あとで戻す。変換中の文字は先に確定する
+        let responder = window?.firstResponder
+        finishSKK()
+        (terminalPane.terminalView as? ClaudeTerminalView)?.finishComposition()
+        arrangeTerminalPane()
+        if !terminalPane.isHidden { sizeTerminalPane() }
+        if let responder, window?.firstResponder !== responder { window?.makeFirstResponder(responder) }
+        updatePaneShades()
+    }
+
+    /// 本文とターミナルを、設定した場所の順に並べる。
+    private func arrangeTerminalPane() {
+        guard let terminalPane else { return }
+        let position = EditorSettings.terminalPosition
+        let index = position == .left ? 0 : 1
+        if outerSplitView.arrangedSubviews.firstIndex(of: terminalPane) != index {
+            outerSplitView.insertArrangedSubview(terminalPane, at: index)
+        }
+        outerSplitView.isVertical = position.isBeside
+        // ウインドウの大きさを変えたとき、下に出していれば本文の高さを変えてターミナルの高さは保つ。
+        // 左右に出していれば、本文だけが狭くなってなくならないように、両方の幅を同じ強さで保つ
+        // （defaultLow より弱いと、中身の幅に合わせて本文が幅0まで縮む）
+        let held = NSLayoutConstraint.Priority.defaultLow + 10
+        outerSplitView.setHoldingPriority(position.isBeside ? held : .defaultLow - 10, forSubviewAt: 1 - index)
+        outerSplitView.setHoldingPriority(held, forSubviewAt: index)
+        outerSplitView.adjustSubviews()
     }
 
     func hideClaudeTerminal() {
@@ -734,10 +893,7 @@ public final class EditorWindowController: NSWindowController, NSTextViewDelegat
         pane.host = self
         terminalPane = pane
         pane.apply(theme: EditorSettings.theme(for: textView.effectiveAppearance))
-        outerSplitView.addArrangedSubview(pane)
-        // ウインドウの大きさを変えたときは、本文の高さを変えてターミナルの高さは保つ
-        outerSplitView.setHoldingPriority(.defaultLow - 10, forSubviewAt: 0)
-        outerSplitView.setHoldingPriority(.defaultLow + 10, forSubviewAt: 1)
+        arrangeTerminalPane()
         return pane
     }
 
@@ -802,14 +958,24 @@ public final class EditorWindowController: NSWindowController, NSTextViewDelegat
 
     // MARK: 行番号
 
+    /// メニューで選んだ、このウインドウだけの表示。nil なら設定に従う。設定を変えると、すべてのウインドウがそれに合わせる。
+    private var lineNumbersOverride: Bool?
+    private var wrapsLinesOverride: Bool?
+    var showsLineNumbers: Bool { lineNumbersOverride ?? EditorSettings.showsLineNumbers }
+    var wrapsLines: Bool { wrapsLinesOverride ?? EditorSettings.wrapsLines }
+
     @objc func toggleLineNumbers(_ sender: Any?) {
-        EditorSettings.showsLineNumbers.toggle()
+        lineNumbersOverride = !showsLineNumbers
+        applyLineNumbers()
     }
 
-    @objc private func lineNumbersSettingDidChange() { applyLineNumbers() }
+    @objc private func lineNumbersSettingDidChange() {
+        lineNumbersOverride = nil
+        applyLineNumbers()
+    }
 
     private func applyLineNumbers() {
-        lineNumberView.isHidden = !EditorSettings.showsLineNumbers
+        lineNumberView.isHidden = !showsLineNumbers
         lineNumberView.refresh()
     }
 
@@ -823,7 +989,7 @@ public final class EditorWindowController: NSWindowController, NSTextViewDelegat
 
     /// 編集の処理が終わり、行の位置が決まってから描き直す。
     private func scheduleLineNumberUpdate() {
-        guard EditorSettings.showsLineNumbers, !lineNumberUpdatePending else { return }
+        guard showsLineNumbers, !lineNumberUpdatePending else { return }
         lineNumberUpdatePending = true
         DispatchQueue.main.async { [weak self] in
             self?.lineNumberUpdatePending = false
@@ -902,16 +1068,23 @@ public final class EditorWindowController: NSWindowController, NSTextViewDelegat
     }
 
     @objc func toggleAutoIndent(_ sender: Any?) {
-        EditorSettings.autoIndent.toggle()
+        textView.autoIndentOverride = !textView.autoIndents
     }
 
+    @objc private func autoIndentSettingDidChange() { textView.autoIndentOverride = nil }
+
     @objc func toggleLineWrapping(_ sender: Any?) {
-        EditorSettings.wrapsLines.toggle()
+        wrapsLinesOverride = !wrapsLines
+        applyLineWrapping()
+    }
+
+    @objc private func wrapsLinesSettingDidChange() {
+        wrapsLinesOverride = nil
         applyLineWrapping()
     }
 
     private func applyLineWrapping() {
-        let wraps = EditorSettings.wrapsLines
+        let wraps = wrapsLines
         scrollView.hasHorizontalScroller = !wraps
         textView.isHorizontallyResizable = !wraps
         textView.autoresizingMask = wraps ? [.width] : []
@@ -926,7 +1099,7 @@ public final class EditorWindowController: NSWindowController, NSTextViewDelegat
 
     public func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         if menuItem.action == #selector(toggleLineWrapping(_:)) {
-            menuItem.state = EditorSettings.wrapsLines ? .on : .off
+            menuItem.state = wrapsLines ? .on : .off
         }
         if menuItem.action == #selector(toggleWritingTools(_:)) {
             menuItem.state = EditorSettings.writingToolsEnabled ? .on : .off
@@ -936,10 +1109,10 @@ public final class EditorWindowController: NSWindowController, NSTextViewDelegat
             menuItem.state = EditorSettings.skkEnabled ? .on : .off
         }
         if menuItem.action == #selector(toggleLineNumbers(_:)) {
-            menuItem.state = EditorSettings.showsLineNumbers ? .on : .off
+            menuItem.state = showsLineNumbers ? .on : .off
         }
         if menuItem.action == #selector(toggleAutoIndent(_:)) {
-            menuItem.state = EditorSettings.autoIndent ? .on : .off
+            menuItem.state = textView.autoIndents ? .on : .off
         }
         if menuItem.action == #selector(toggleOutlineMode(_:)) {
             menuItem.state = textView.isOutlining ? .on : .off
@@ -952,6 +1125,9 @@ public final class EditorWindowController: NSWindowController, NSTextViewDelegat
         }
         if menuItem.action == #selector(toggleClaudeTerminal(_:)) {
             menuItem.state = isTerminalVisible ? .on : .off
+        }
+        if menuItem.action == #selector(setTerminalPosition(_:)) {
+            menuItem.state = menuItem.representedObject as? TerminalPosition == EditorSettings.terminalPosition ? .on : .off
         }
         if menuItem.action == #selector(toggleMarkdownPreview(_:)) {
             menuItem.state = preview?.webView.isHidden == false ? .on : .off

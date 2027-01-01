@@ -15,6 +15,8 @@ final class SKKInputTests: XCTestCase {
 
     override func setUp() async throws {
         _ = NSApplication.shared
+        // 試す Mac で AquaSKK などを選んでいても、C-j の結果が変わらないようにする
+        SKKInput.selectedInputSource = { _ in "com.apple.keylayout.ABC" }
         folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let kou = (1...12).map { "候\($0)" }.joined(separator: "/")
@@ -122,6 +124,36 @@ final class SKKInputTests: XCTestCase {
         XCTAssertEqual(view.string, "かんじabc\n", "オフの間の C-j は改行")
     }
 
+    func testExternalSKKReceivesControlJ() {
+        press("C-x", "C-j")
+        XCTAssertFalse(EditorSettings.skkEnabled)
+        let (source, send) = (SKKInput.selectedInputSource, SKKInput.sendToInputSource)
+        defer { (SKKInput.selectedInputSource, SKKInput.sendToInputSource) = (source, send) }
+        var received: [NSView] = []
+        SKKInput.sendToInputSource = { view, _ in received.append(view) }
+
+        SKKInput.selectedInputSource = { _ in "jp.sourceforge.inputmethod.aquaskk.Ascii" }
+        press("C-j")
+        XCTAssertEqual(received, [view])
+        XCTAssertEqual(view.string, "", "改行しない")
+        press("C-x", "C-j")
+        XCTAssertTrue(EditorSettings.skkEnabled, "C-x に続く C-j は渡さない")
+        press("C-x", "C-j")
+        press("C-o")
+        XCTAssertEqual(view.string, "\n", "ほかのキーは Najimacs が使う")
+
+        press("C-s", "C-j")
+        XCTAssertEqual(received.count, 2)
+        XCTAssertTrue(received.last is IsearchField, "検索欄でも渡し、検索を終えない")
+        XCTAssertTrue(window.firstResponder is IsearchField)
+        press("C-g")
+
+        SKKInput.selectedInputSource = { _ in "com.apple.keylayout.ABC" }
+        press("C-j")
+        XCTAssertEqual(received.count, 2)
+        XCTAssertEqual(view.string, "\n\n", "SKK でなければ改行")
+    }
+
     func testLosingFocusAndUnmarkConfirm() {
         type("Kanji")
         window.makeFirstResponder(nil)
@@ -210,6 +242,23 @@ final class SKKInputTests: XCTestCase {
         type("\n")
         XCTAssertEqual(sentText, "きょうは漢字\r")
         XCTAssertEqual(view.string, "", "本文には入らない")
+    }
+
+    func testExternalSKKReceivesControlJInTerminal() throws {
+        press("C-x", "C-j")
+        let terminal = try openTerminal()
+        let (source, send) = (SKKInput.selectedInputSource, SKKInput.sendToInputSource)
+        defer { (SKKInput.selectedInputSource, SKKInput.sendToInputSource) = (source, send) }
+        var received: [NSView] = []
+        SKKInput.sendToInputSource = { view, _ in received.append(view) }
+        SKKInput.selectedInputSource = { _ in "net.mtgto.inputmethod.macSKK.ascii" }
+        press("C-j")
+        XCTAssertEqual(received, [terminal])
+        XCTAssertEqual(sentText, "", "プログラムに送らない")
+        SKKInput.selectedInputSource = { _ in "com.apple.keylayout.ABC" }
+        press("C-j")
+        XCTAssertEqual(received.count, 1)
+        XCTAssertEqual(sentText, "\n")
     }
 
     func testTerminalKeysReachTheProgramUnlessConverting() throws {

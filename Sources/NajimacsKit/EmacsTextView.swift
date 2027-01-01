@@ -71,6 +71,10 @@ public final class EmacsTextView: NSTextView {
     /// 組み込みの日本語入力（SKK）。オフの間は何もしない。
     private(set) lazy var skk = SKKInput(view: self)
 
+    /// メニューで選んだ、このウインドウだけの「改行時にインデントを引き継ぐ」。nil なら設定に従う。
+    var autoIndentOverride: Bool?
+    var autoIndents: Bool { autoIndentOverride ?? EditorSettings.autoIndent }
+
     var isOutlining: Bool { outline?.isActive == true }
 
     public private(set) var mark: Int?
@@ -862,7 +866,7 @@ public final class EmacsTextView: NSTextView {
             insertSisterTopic()
             return
         }
-        guard EditorSettings.autoIndent, !hasMarkedText() else {
+        guard autoIndents, !hasMarkedText() else {
             super.insertNewline(sender)
             return
         }
